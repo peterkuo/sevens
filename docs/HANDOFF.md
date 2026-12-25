@@ -43,7 +43,14 @@ node tools/test-e2e-edge.mjs
 ## GitHub 儲存庫、分支、Pages 來源、正式網址
 - 目標儲存庫：`https://github.com/peterkuo/sevens`（公開，預設分支 `main`）
 - 正式網址：`https://peterkuo.github.io/sevens/`
-- 發布狀態：將於本機提交後即時更新（見下方記錄）。
+- 發布狀態：**本機已提交 (`6e3036882516403642552f05972ac46a28c8685b`)，單次 `gh repo create` 觸發 GitHub secondary rate limit（「You have created too many repositories, too quickly」），依規範未重試。**
+- 一鍵補發布指令（待 GitHub 建倉速率限制冷卻後執行）：
+```powershell
+Set-Location C:\projects\webApp\sevens
+gh repo create peterkuo/sevens --public --description "Classic 3-4 player Sevens (Fan Tan) card game with 4 centered suit lanes, variants, Lv.1-6 AI, card tracker, 10 puzzles, and zero-trust Mental Poker P2P." --homepage "https://peterkuo.github.io/sevens/" --source=. --remote=origin --push
+gh api -X POST repos/peterkuo/sevens/pages -f 'source[branch]=main' -f 'source[path]=/'
+git ls-remote origin refs/heads/main
+```
 
 ## 如何查核線上版本與本機待發布內容
 - 正式站：`https://peterkuo.github.io/sevens/version.js`（預期 `const RELEASE = 'v001';`）
