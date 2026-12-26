@@ -119,6 +119,23 @@
   let lastEvalCache = null;
   let controllerEpoch = 0;
   let localReqSeq = 0;
+  let resetConfirmTimer = null;
+  let resetConfirmArmed = false;
+  let pendingInviteRoom = '';
+
+  function createMiniCoverIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 12 16');
+    svg.setAttribute('class', 'mini-cover-svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = '<rect x="0.75" y="0.75" width="10.5" height="14.5" rx="2" fill="#3e6858" stroke="#f4f1e8" stroke-width="1.2"/><path d="M6 4.2L8.8 8L6 11.8L3.2 8Z" fill="none" stroke="#e8dfc8" stroke-width="1"/>';
+    return svg;
+  }
+
+  function setCoverBadge(el, text) {
+    if (!el) return;
+    el.replaceChildren(createMiniCoverIcon(), document.createTextNode(text));
+  }
 
   function resetRemoteSeatsToAi() {
     for (let s = 0; s < seatTypes.length; s++) {
@@ -134,6 +151,10 @@
     curtainPending = false;
     const curtain = $('passCurtain');
     if (curtain) curtain.hidden = true;
+    const rBar = $('replayBar');
+    if (rBar) rBar.hidden = true;
+    replayActive = false;
+    replayFullState = null;
     controllerEpoch += 1;
     if (state) state.controllerEpoch = controllerEpoch;
     if (o.teardownP2P) {
@@ -159,9 +180,7 @@
 
   function applyTheme() {
     document.documentElement.dataset.felt = prefs.felt;
-    if ($('feltSelect')) $('feltSelect').value = prefs.felt;
     if ($('helpFeltSelect')) $('helpFeltSelect').value = prefs.felt;
-    if ($('fourColorToggle')) $('fourColorToggle').checked = prefs.fourColor;
     if ($('helpFourColor')) $('helpFourColor').checked = prefs.fourColor;
   }
 
@@ -370,14 +389,8 @@
         }
         savePrefs();
       }
-      if (mode === 'p2p' && transport && isHostP2P && localP2PProto) {
-        const proof = localP2PProto.buildProofBundle();
-        cryptoVerified = MP.verifyProofBundle(proof).ok;
-        transport.broadcast({
-          type: 'showdown_reveal',
-          covered: state.covered.map(c => c.slice()),
-          proof
-        });
+      if (mode === 'p2p' && transport && isHostP2P) {
+        broadcastHostShowdown({ skipStatsUpdate: true });
       }
     }
 
@@ -461,7 +474,7 @@
     hintedCard = null;
     lastEvalCache = null;
     renderAll();
-    if (mode === 'solo' && state.turn !== 0) scheduleAI();
+    if (state.phase === 'playing' && seatTypes[state.turn] === 'ai') scheduleAI();
   }
 
   function performRedo() {
@@ -557,7 +570,7 @@
       $('seat' + domSeat + 'Name').textContent = seatLabel(logicalSeat);
       $('seat' + domSeat + 'Role').textContent = seatRoleLabel(logicalSeat);
       $('seat' + domSeat + 'Count').textContent = String(vs.handCounts[logicalSeat] || 0);
-      $('seat' + domSeat + 'Cover').textContent = '🂠 ' + (vs.coverCounts[logicalSeat] || 0);
+      setCoverBadge($('seat' + domSeat + 'Cover'), String(vs.coverCounts[logicalSeat] || 0));
 
       const backs = $('seat' + domSeat + 'Backs');
       backs.replaceChildren();
@@ -656,7 +669,7 @@
     $('seat0Count').textContent = mode === 'spectate' ? '-' : String(vs.hand.length);
     const ownCov = vs.ownCovers || [];
     const ownPts = ownCov.reduce((s, c) => s + C.cardPoints(c, vs.rules), 0);
-    $('seat0Cover').textContent = mode === 'spectate' ? '🂠 -' : `🂠 ${ownCov.length} · ${ownPts}${T('ptsUnit')}`;
+    setCoverBadge($('seat0Cover'), mode === 'spectate' ? '-' : `${ownCov.length} · ${ownPts}${T('ptsUnit')}`);
 
     const strip = $('myCoversStrip');
     strip.replaceChildren();
@@ -733,7 +746,6 @@
     }
 
     $('hintBtn').disabled = !isMyTurn || (!vs.legal.playable.length && !vs.legal.coverable.length);
-    $('clearSelBtn').disabled = selectedCard === null;
     $('sortBtn').textContent = prefs.sortMode === 'suit' ? T('sortRank') : T('sortSuit');
   }
 
@@ -819,7 +831,7 @@
       nm.textContent = seatLabel(s);
       const st = document.createElement('span');
       st.dir = 'ltr';
-      st.textContent = `${vs.handCounts[s]} | 🂠${vs.coverCounts[s]}`;
+      st.append(document.createTextNode(`${vs.handCounts[s]} | `), createMiniCoverIcon(), document.createTextNode(String(vs.coverCounts[s])));
       top.append(nm, st);
       row.appendChild(top);
 
@@ -858,7 +870,7 @@
       } else {
         const hid = document.createElement('span');
         hid.className = 'log-cover';
-        hid.textContent = '🂠 ' + T('logCoverHidden');
+        hid.append(createMiniCoverIcon(), document.createTextNode(' ' + T('logCoverHidden')));
         li.appendChild(hid);
       }
       ol.appendChild(li);
@@ -931,7 +943,8 @@
       li.className = 'eval-move-item';
       const left = document.createElement('span');
       left.className = 'eval-cards-txt';
-      left.textContent = `${item.action.type === 'cover' ? '🂠 ' : ''}${item.label}`;
+      if (item.action.type === 'cover') left.append(createMiniCoverIcon(), document.createTextNode(' ' + item.label));
+      else left.textContent = item.label;
       left.style.color = suitSymbolColor(PC.suitOf(item.action.card));
 
       const tInfo = evalTagText(item.tag);
@@ -1003,8 +1016,53 @@
   }
 
   function renderToolbar() {
-    $('undoBtn').disabled = undoStack.length === 0 || mode === 'spectate';
-    $('redoBtn').disabled = redoStack.length === 0 || mode === 'spectate';
+    $('undoBtn').disabled = undoStack.length === 0 || mode === 'spectate' || replayActive;
+    $('redoBtn').disabled = redoStack.length === 0 || mode === 'spectate' || replayActive;
+  }
+
+  // ---- Step-by-Step Post-Round Replay ----
+  function enterReplay() {
+    if (!state || state.phase !== 'round_end') return;
+    replayFullState = C.cloneState(state);
+    replayActive = true;
+    replayIndex = replayFullState.moves.length;
+    $('roundResult').hidden = true;
+    $('replayBar').hidden = false;
+    applyReplayStep(replayIndex);
+  }
+
+  function applyReplayStep(idx) {
+    if (!replayActive || !replayFullState) return;
+    const total = replayFullState.moves.length;
+    replayIndex = Math.max(0, Math.min(total, idx));
+    const built = C.createRound({
+      rules: replayFullState.rules,
+      dealer: replayFullState.dealer,
+      hands: replayFullState.initialHands.map(h => h.slice()),
+      matchPenalties: replayFullState.initialMatchPenalties.slice(),
+      roundsPlayed: replayFullState.initialRoundsPlayed,
+      puzzleId: replayFullState.puzzleId
+    });
+    for (let i = 0; i < replayIndex; i++) {
+      const m = replayFullState.moves[i];
+      if (m && typeof m.card === 'number' && m.card >= 0 && C.isActionLegal(built, m.seat, { type: m.type, card: m.card })) {
+        C.applyAction(built, m.seat, { type: m.type, card: m.card });
+      }
+    }
+    state = built;
+    $('replayStepTag').textContent = fmt('replayStepLabel', { cur: replayIndex, total });
+    $('replayPrevBtn').disabled = replayIndex <= 0;
+    $('replayNextBtn').disabled = replayIndex >= total;
+    renderAll();
+  }
+
+  function exitReplay() {
+    if (!replayActive || !replayFullState) return;
+    state = replayFullState;
+    replayFullState = null;
+    replayActive = false;
+    $('replayBar').hidden = true;
+    renderAll();
   }
 
   // ---- Mode / Seats / P2P Dialog ----
@@ -1110,15 +1168,18 @@
         if (!isHostP2P) return;
         if (peerRole === 'spectator') {
           remotePeers.set(peerId, { seat: -1, role: 'spectator' });
+          const pub = C.createVisibleState(state, -1);
           transport.sendTo(peerId, {
             type: 'state_sync',
             publicOnly: true,
             rules: state.rules,
-            lanes: state.lanes,
+            lanes: state.lanes.map(l => ({ low: l.low, high: l.high })),
             handCounts: state.hands.map(h => h.length),
             coverCounts: state.covered.map(c => c.length),
             turn: state.turn,
-            phase: state.phase
+            turnNo: state.turnNo,
+            phase: state.phase,
+            publicMoves: pub.publicMoves
           });
           return;
         }
@@ -1194,8 +1255,90 @@
     }
   }
 
+  function broadcastHostShowdown(opts) {
+    if (!state || !isHostP2P) return;
+    const o = opts || {};
+    const playedBySeat = Array.from({ length: state.playerCount }, () => []);
+    for (const m of state.moves) {
+      if (m.type === 'play' && typeof m.card === 'number' && m.card >= 0) playedBySeat[m.seat].push(m.card);
+    }
+    // Reconstruct authoritative covered cards from host initialHands minus played cards for remote seats
+    for (let s = 0; s < state.playerCount; s++) {
+      if (state.covered[s].some(c => c < 0)) {
+        const playedSet = new Set(playedBySeat[s]);
+        state.covered[s] = state.initialHands[s].filter(c => !playedSet.has(c));
+      }
+    }
+    state.phase = 'round_end';
+    state.turn = -1;
+    if (!Array.isArray(state.lastRoundScore)) {
+      let bestPen = Infinity;
+      const scores = [];
+      for (let s = 0; s < state.playerCount; s++) {
+        const sc = C.scoreSeat(state.covered[s], state.rules);
+        scores.push(Object.assign({ seat: s }, sc));
+        if (sc.totalPenalty < bestPen) bestPen = sc.totalPenalty;
+      }
+      state.lastRoundScore = scores;
+      state.winners = scores.filter(x => x.totalPenalty === bestPen).map(x => x.seat);
+      if (!o.skipStatsUpdate && mode !== 'puzzle') {
+        const bucket = getStatsBucket();
+        bucket.rounds += 1;
+        for (let s = 0; s < state.playerCount; s++) {
+          bucket.penalties[s] = C.cleanZero((bucket.penalties[s] || 0) + scores[s].totalPenalty);
+        }
+        savePrefs();
+      }
+    }
+    if (transport && localP2PProto) {
+      const proof = localP2PProto.buildProofBundle();
+      const sraOk = MP.verifyProofBundle(proof).ok;
+      const covOk = C.verifyCoverIntegrity(state.initialHands, playedBySeat, state.covered).ok;
+      cryptoVerified = sraOk && covOk;
+      transport.broadcast({
+        type: 'showdown_reveal',
+        dealtHands: state.initialHands.map(h => h.slice()),
+        covered: state.covered.map(c => c.slice()),
+        proof
+      });
+    }
+  }
+
   function handleP2PMessage(msg) {
     if (!msg || !msg.type) return;
+    if (msg.type === 'state_sync' && msg.rules) {
+      const n = msg.rules.playerCount;
+      const synth = C.createRound({ rules: msg.rules });
+      if (Array.isArray(msg.lanes)) {
+        synth.lanes = msg.lanes.map(l => ({ low: l.low, high: l.high }));
+      }
+      const used = new Set(C.getLaneCards(synth.lanes));
+      const pool = [];
+      for (let c = 0; c < 52; c++) if (!used.has(c)) pool.push(c);
+      let ptr = 0;
+      for (let s = 0; s < n; s++) {
+        const hCnt = Array.isArray(msg.handCounts) ? (msg.handCounts[s] || 0) : 0;
+        const cCnt = Array.isArray(msg.coverCounts) ? (msg.coverCounts[s] || 0) : 0;
+        synth.hands[s] = pool.slice(ptr, ptr + hCnt);
+        ptr += hCnt;
+        synth.covered[s] = new Array(cCnt).fill(-1);
+      }
+      synth.turn = typeof msg.turn === 'number' ? msg.turn : synth.turn;
+      synth.turnNo = typeof msg.turnNo === 'number' ? msg.turnNo : 0;
+      synth.phase = msg.phase || 'playing';
+      if (Array.isArray(msg.publicMoves)) {
+        synth.moves = msg.publicMoves.map(m => Object.assign({}, m));
+      }
+      synth.controllerEpoch = controllerEpoch;
+      state = synth;
+      undoStack = [];
+      redoStack = [];
+      selectedCard = null;
+      hintedCard = null;
+      lastEvalCache = null;
+      renderAll();
+      return;
+    }
     if (msg.type === 'private_hand') {
       if (!Array.isArray(msg.hand) || !Array.isArray(msg.handCounts)) return;
       mySeat = Number.isInteger(msg.seat) ? msg.seat : 1;
@@ -1243,7 +1386,11 @@
         }
         commitAction(msg.seat, { type: 'play', card: msg.card, reqId: msg.reqId }, { fromNetwork: true });
       } else if (msg.action === 'cover' && msg.seat !== mySeat) {
-        // Never leak cover card ID over P2P! Mark count visually on mirror state.
+        // Never leak cover card ID over P2P! Mark count visually & deduce forced-cover gaps on mirror state.
+        const openBefore = C.getOpenSlots(state.lanes, C.startCardId(state.rules));
+        if (!state.rules.allowVoluntaryCover && state.knownAbsent && state.knownAbsent[msg.seat]) {
+          for (let i = 0; i < openBefore.length; i++) state.knownAbsent[msg.seat][openBefore[i]] = true;
+        }
         if (state.hands[msg.seat].length > 0) state.hands[msg.seat].pop();
         state.covered[msg.seat].push(-1);
         state.moves.push({ turnNo: state.turnNo, seat: msg.seat, type: 'cover', coverIndex: state.covered[msg.seat].length - 1 });
@@ -1255,15 +1402,28 @@
           if (state.hands[next].length > 0) { state.turn = next; foundNext = true; break; }
           next = (next + 1) % state.playerCount;
         }
-        if (!foundNext) { state.phase = 'round_end'; state.turn = -1; }
+        if (!foundNext) {
+          state.phase = 'round_end';
+          state.turn = -1;
+          if (isHostP2P) broadcastHostShowdown();
+        } else {
+          scheduleAI();
+        }
         renderAll();
       }
       return;
     }
     if (msg.type === 'showdown_reveal' && msg.proof) {
       const check = MP.verifyProofBundle(msg.proof);
-      cryptoVerified = check.ok;
+      let covOk = true;
       if (state && Array.isArray(msg.covered)) {
+        if (Array.isArray(msg.dealtHands)) {
+          const playedBySeat = Array.from({ length: state.playerCount }, () => []);
+          for (const m of state.moves) {
+            if (m.type === 'play' && typeof m.card === 'number' && m.card >= 0) playedBySeat[m.seat].push(m.card);
+          }
+          covOk = C.verifyCoverIntegrity(msg.dealtHands, playedBySeat, msg.covered).ok;
+        }
         state.covered = msg.covered.map(c => c.slice());
         state.phase = 'round_end';
         state.turn = -1;
@@ -1279,12 +1439,23 @@
           state.winners = scores.filter(x => x.totalPenalty === bestPen).map(x => x.seat);
         }
       }
+      cryptoVerified = check.ok && covOk;
+      if (!cryptoVerified) showToast(T('cryptoMismatch'));
       renderAll();
       return;
     }
     if (msg.type === 'undo_request' && mode === 'p2p') {
       $('undoReqDesc').textContent = fmt('undoRequestDesc', { name: seatLabel(msg.fromSeat) });
       $('undoReqDialog').showModal();
+      return;
+    }
+    if (msg.type === 'undo_accept' && mode === 'p2p') {
+      performUndo(false);
+      showToast(T('undoAccepted'));
+      return;
+    }
+    if (msg.type === 'undo_decline' && mode === 'p2p') {
+      showToast(T('undoDenied'));
     }
   }
 
@@ -1452,13 +1623,15 @@
       renderAll();
     });
 
-    $('clearSelBtn').addEventListener('click', () => { selectedCard = null; renderAll(); });
     $('undoBtn').addEventListener('click', requestUndo);
     $('redoBtn').addEventListener('click', performRedo);
     $('evalToggleBtn').addEventListener('click', () => { evalOn = !evalOn; renderAll(); });
     $('newRoundBtn').addEventListener('click', () => { activePuzzle = null; if (mode === 'puzzle') mode = 'solo'; startNewRound(); });
     $('resultNextBtn').addEventListener('click', () => { activePuzzle = null; if (mode === 'puzzle') mode = 'solo'; startNewRound(); });
-    $('resultReplayBtn').addEventListener('click', () => { $('roundResult').hidden = true; $('paneSide').dataset.sideTab = 'record'; });
+    $('resultReplayBtn').addEventListener('click', enterReplay);
+    $('replayPrevBtn').addEventListener('click', () => applyReplayStep(replayIndex - 1));
+    $('replayNextBtn').addEventListener('click', () => applyReplayStep(replayIndex + 1));
+    $('replayBackBtn').addEventListener('click', exitReplay);
     $('resultShareBtn').addEventListener('click', openShareDialog);
     $('shareBtn').addEventListener('click', openShareDialog);
     $('help').addEventListener('click', () => $('helpDialog').showModal());
@@ -1467,11 +1640,29 @@
     $('curtainRevealBtn').addEventListener('click', hideCurtain);
 
     $('resetScoreBtn').addEventListener('click', () => {
+      const btn = $('resetScoreBtn');
+      if (!resetConfirmArmed) {
+        resetConfirmArmed = true;
+        btn.textContent = T('confirmReset');
+        btn.classList.add('confirm-danger');
+        clearTimeout(resetConfirmTimer);
+        resetConfirmTimer = setTimeout(() => {
+          resetConfirmArmed = false;
+          btn.textContent = T('resetScores');
+          btn.classList.remove('confirm-danger');
+        }, 3000);
+        return;
+      }
+      clearTimeout(resetConfirmTimer);
+      resetConfirmArmed = false;
+      btn.textContent = T('resetScores');
+      btn.classList.remove('confirm-danger');
       const bucket = getStatsBucket();
       bucket.rounds = 0;
       bucket.penalties = [0, 0, 0, 0];
       savePrefs();
       renderScoreboard();
+      showToast(T('scoresReset'));
     });
 
     // Mode dialog wiring
@@ -1505,33 +1696,55 @@
     }
     $('applyModeBtn').addEventListener('click', () => {
       const activeModeBtn = document.querySelector('#modeSegRow .seg-btn.active');
-      mode = activeModeBtn ? activeModeBtn.dataset.mode : 'solo';
+      const nextMode = activeModeBtn ? activeModeBtn.dataset.mode : 'solo';
       assistPolicy = $('assistPolicySelect').value;
       prefs.rules = readDraftRules();
-      prefs.felt = $('feltSelect').value;
-      prefs.fourColor = $('fourColorToggle').checked;
       savePrefs();
-      applyTheme();
       activePuzzle = null;
       $('modeDialog').close();
-      if (mode === 'p2p') startP2PSession({ isHost: true });
-      else { cleanup({ teardownP2P: true }); startNewRound(); }
+      if (nextMode === 'p2p') {
+        // Keep existing hosted room if already created via #createRoomBtn
+        if (mode === 'p2p' && transport && currentRoom && isHostP2P) {
+          updateModeBadge();
+          renderAll();
+          return;
+        }
+        mode = 'p2p';
+        startP2PSession({ isHost: true });
+      } else {
+        mode = nextMode;
+        cleanup({ teardownP2P: true });
+        startNewRound();
+      }
     });
 
     $('createRoomBtn').addEventListener('click', () => {
       prefs.rules = readDraftRules();
       savePrefs();
       startP2PSession({ isHost: true, roomCode: P2P.genRoomCode() });
+      showToast(fmt('roomCreatedToast', { code: currentRoom }));
     });
     $('joinRoomBtn').addEventListener('click', () => {
       const code = P2P.normalizeRoomCode($('joinRoomInput').value);
       if (code.length < 4) return;
+      $('modeDialog').close();
       startP2PSession({ isHost: false, roomCode: code, role: 'player' });
     });
     $('spectateBtn').addEventListener('click', () => {
       const code = P2P.normalizeRoomCode($('joinRoomInput').value);
       if (code.length < 4) return;
+      $('modeDialog').close();
       startP2PSession({ isHost: false, roomCode: code, role: 'spectator' });
+    });
+    $('inviteJoinBtn').addEventListener('click', () => {
+      const code = pendingInviteRoom || P2P.normalizeRoomCode($('joinRoomInput').value);
+      $('roomInviteDialog').close();
+      if (code.length >= 4) startP2PSession({ isHost: false, roomCode: code, role: 'player' });
+    });
+    $('inviteSpectateBtn').addEventListener('click', () => {
+      const code = pendingInviteRoom || P2P.normalizeRoomCode($('joinRoomInput').value);
+      $('roomInviteDialog').close();
+      if (code.length >= 4) startP2PSession({ isHost: false, roomCode: code, role: 'spectator' });
     });
     $('leaveToAiBtn').addEventListener('click', () => {
       if (transport) transport.leaveVoluntarily();
@@ -1551,22 +1764,23 @@
     // Undo request dialog
     $('undoAcceptBtn').addEventListener('click', () => {
       $('undoReqDialog').close();
+      if (mode === 'p2p' && transport) transport.broadcast({ type: 'undo_accept', fromSeat: mySeat });
       performUndo(false);
       showToast(T('undoAccepted'));
     });
     $('undoDeclineBtn').addEventListener('click', () => {
       $('undoReqDialog').close();
+      if (mode === 'p2p' && transport) transport.broadcast({ type: 'undo_decline', fromSeat: mySeat });
       showToast(T('undoDenied'));
     });
 
     // Help theme sync
     for (const [id, fn] of [
-      ['feltSelect', v => { prefs.felt = v; savePrefs(); applyTheme(); renderAll(); }],
       ['helpFeltSelect', v => { prefs.felt = v; savePrefs(); applyTheme(); renderAll(); }],
-      ['fourColorToggle', v => { prefs.fourColor = v; savePrefs(); applyTheme(); renderAll(); }],
       ['helpFourColor', v => { prefs.fourColor = v; savePrefs(); applyTheme(); renderAll(); }]
     ]) {
-      $(id).addEventListener('change', e => fn(e.target.type === 'checkbox' ? e.target.checked : e.target.value));
+      const el = $(id);
+      if (el) el.addEventListener('change', e => fn(e.target.type === 'checkbox' ? e.target.checked : e.target.value));
     }
 
     // IO Dialog
@@ -1648,7 +1862,11 @@
     if (pzId && loadPuzzle(pzId)) return true;
     const room = new URLSearchParams(location.search).get('room');
     if (room) {
-      $('joinRoomInput').value = P2P.normalizeRoomCode(room);
+      const code = P2P.normalizeRoomCode(room);
+      if (code.length >= 4) {
+        $('joinRoomInput').value = code;
+        pendingInviteRoom = code;
+      }
     }
     return false;
   }
@@ -1693,4 +1911,9 @@
     startNewRound({ rules: prefs.rules });
   }
   applyTranslations();
+  if (pendingInviteRoom && $('roomInviteDialog')) {
+    $('roomInviteTitle').textContent = fmt('roomInviteTitle', { code: pendingInviteRoom });
+    $('roomInviteDesc').textContent = fmt('roomInviteDesc', { code: pendingInviteRoom });
+    $('roomInviteDialog').showModal();
+  }
 })();

@@ -17,7 +17,7 @@ A classic 3–4 player **Sevens (Fan Tan / 排七)** card game built as a pure s
 - **Human-Ceiling AI (Lv.1–Lv.6)**: Strictly zero peeking — uses only public lanes, cover counts, deduced impossible cards, and own hand. Powered by blocking/monopoly heuristics and zero-allocation CRN Monte Carlo rollouts.
 - **Card Tracker & Real-Time Evaluation (`◎ Eval`)**: 4×13 tracker matrix centered on `7` showing lane/hand/own-cover/unknown cards and deduced seat gaps; live ranked play/cover evaluator.
 - **10 Tactical Puzzles & Record I/O**: Built-in blocking, buffer preservation, stop-loss cover, and endgame puzzles; copy/download/paste-restore `SEVENS-RECORD v1`.
-- **Zero-Trust Mental Poker P2P**: 257-bit commutative SRA encryption over WebRTC (4-char room code, QR share, up to 8 read-only spectators). Covered cards broadcast only counts during play and are cryptographically verified at showdown.
+- **Encrypted P2P with SRA Showdown Proof**: Host-dealt 257-bit SRA cryptographic proof over WebRTC (4-char room code, QR share, up to 8 read-only spectators). Covered cards broadcast only counts during play and are verified against the original deal (`verifyCoverIntegrity`) at showdown.
 - **Offline Ready & 18 Languages**: Works offline via Service Worker or downloadable standalone `offline.html` (`Ctrl+S` / `⌘S`).
 
 ## Install to Home Screen

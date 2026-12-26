@@ -196,6 +196,23 @@ try {
   const mOverflow0 = await mob.client.eval(`document.documentElement.scrollWidth - window.innerWidth`);
   assert.ok(mOverflow0 <= 0, `Mobile table overflow: ${mOverflow0}px`);
 
+  // Verify core toolbar (Undo / Eval / New / Mode) is visible on mobile table view (>= 40px tap height)
+  const mTool = await mob.client.eval(`(() => {
+    const bar = document.querySelector('.side-toolbar');
+    const modeR = document.getElementById('modeBtn')?.getBoundingClientRect();
+    const evalR = document.getElementById('evalToggleBtn')?.getBoundingClientRect();
+    const topR = document.querySelector('.topbar')?.getBoundingClientRect();
+    return {
+      barVisible: !!bar && getComputedStyle(bar).display !== 'none',
+      modeH: modeR ? modeR.height : 0,
+      evalW: evalR ? evalR.width : 0,
+      topH: topR ? topR.height : 999
+    };
+  })()`);
+  assert.equal(mTool.barVisible, true, 'Mobile table must show core toolbar');
+  assert.ok(mTool.modeH >= 40 && mTool.evalW > 30, 'Mobile toolbar buttons must be visible & tappable');
+  assert.ok(mTool.topH <= 56, `Mobile topbar should stay single-row (got ${mTool.topH}px)`);
+
   // Select H9 (id = 2*13 + 8 = 34)
   await mob.client.eval(`document.querySelector('#playerHand .card-btn[data-card="34"]').click()`);
   await wait(100);
@@ -228,7 +245,19 @@ try {
   assert.equal(hs.cryptoVerified, true, 'Host SRA proof must verify');
   assert.equal(gs.handCount, 13, 'Guest must receive 13 private cards');
 
-  // ---- 4. Standalone offline.html (file://) smoke ----
+  // ---- 4. ?room=AB12 quick-join invite dialog ----
+  const inv = await openTab(url + '?lang=zh-TW&room=AB12');
+  watchErrors(inv.client, 'invite');
+  await wait(500);
+  const invOpen = await inv.client.eval(`({
+    open: !!document.getElementById('roomInviteDialog')?.open,
+    title: document.getElementById('roomInviteTitle')?.textContent || ''
+  })`);
+  assert.equal(invOpen.open, true, '?room= must auto-open quick-join invite dialog');
+  assert.match(invOpen.title, /AB12/);
+  inv.client.close();
+
+  // ---- 5. Standalone offline.html (file://) smoke ----
   const off = await openTab('file:///' + join(rootDir, 'offline.html').replaceAll('\\', '/'));
   watchErrors(off.client, 'offline');
   await wait(450);

@@ -11,7 +11,7 @@
 ## 檔案分工、資料保存、版本與快取機制
 - 共用四件套：`poker-cards.js`（標準 0..51 SVG 大角標與四色花色）、`mental-poker.js`（257-bit SRA）、`p2p-net.js`（前綴 `taione-svn-`，排除於 `offline.html`）、`qr.js`。
 - 核心與 AI：`sevens-core.js`、`sevens-ai.js`、`app.js`、`locales.js`（18 語系）。
-- 網站與離線：`index.html`、`style.css`、`version.js`（`v001`）、`sw.js`、`site.js`、`download.js`、`versions.js`、`offline.html`、`manifest.webmanifest`、`history/index.json`（`[]`）。
+- 網站與離線：`index.html`、`style.css`、`version.js`（`v002`）、`sw.js`、`site.js`、`download.js`、`versions.js`、`offline.html`、`manifest.webmanifest`、`history/index.json`（`[]`）。
 - 瀏覽器本地保存鍵：`sevens:v1:state`（偏好＋單／多人分離累計扣分）、`sevens:v1:lang`（手動語系偏好），全數包覆安全 `try/catch`。
 
 ## 單檔離線版產生與驗收、授權和素材來源
@@ -53,7 +53,7 @@ git ls-remote origin refs/heads/main
 ```
 
 ## 如何查核線上版本與本機待發布內容
-- 正式站：`https://peterkuo.github.io/sevens/version.js`（預期 `const RELEASE = 'v001';`）
+- 正式站：`https://peterkuo.github.io/sevens/version.js`（預期 `const RELEASE = 'v002';`）
 - 檢查部署：`gh api repos/peterkuo/sevens/pages/builds --jq '.[0] | {status, commit, updated_at, error}'`
 
 ## 統計、搜尋驗證及索引狀態
@@ -65,6 +65,11 @@ git ls-remote origin refs/heads/main
   - 最小局部 Diff 修復項目（`sevens-core.js`、`p2p-net.js`、`app.js`）：補齊 `seq`/`controllerEpoch`/`processedReqIds`（終局前冪等、舊序號與過期控制權版本防護）、`createVisibleState`（別名 `sanitizeStateForPlayer`）`Number.isInteger(viewerSeat)` 嚴格守衛與 `matchPenalties`/`START_PEN` 非有限值與小數防穿透、`filterSpectatorMessage` 內建機密黑名單與 `game_cover`/`state_sync` 完整剝除及 WS 關閉防護、`app.js` 集中式 `cleanup()`／`resetRemoteSeatsToAi()`／`scheduleAI()` epoch+turnNo 綁定／Undo+Redo 單調遞增 `seq`／`onPeerJoin` 動態空席分配防碰撞／`loadPuzzle` 與 `ioImportBtn` 清計時器與遮罩／客端遠端 `play` 佔位牌交換與 `showdown_reveal` 終局結算。
   - 驗證結果：`node tools/state-test.mjs` **PASS: [sevens] 1000 games, 0 errors**、`node tools/offline.mjs` 已重建、`node --test tools/verify.mjs` **17/17 PASS**、`stability-lint.mjs` **0 error(s), 0 warn(s)**、`test-differential.mjs`、`test-properties.mjs`、`test-crypto-p2p.mjs`、`test-mutation.mjs` **12/12 KILLED**。
   - `[KNOWN_BUGS_CANDIDATE]` [P2P 客端假手牌誤擋他家合法出牌] 客端為維持牌數守恆填入他家佔位假牌時，收到房主權威出牌若仍直呼 `isActionLegal` 檢驗假牌歸屬會靜默丟棄合法遠端出牌導致脫鉤 -> 客端套用遠端出牌應先於他家佔位池交換或改吃權威快照同步，且 `showdown_reveal` 必同步推進 `phase='round_end'` 與結算。
+- **2026-12-26 `docs/REVIEW.md` Top 3 與關鍵 Bug 自動化修繕（`v002`）**：
+  - 手機首屏與介面重整：將 `.side-toolbar`（`↶ 悔棋 │ ↷ 前進`、`◎ 評估`、`↺ 新局`、`☰ 模式`）移出隱藏側欄至 `.workspace` 共用網格區，使 `<=959px` 主牌桌全程可見且符合 44px 熱區；將 `#language` 移入 `#helpDialog` 頂端使手機 `.topbar` 縮回單列；移除冗餘 `#clearSelBtn`、將 `#sortBtn` 移至 `#seat0` 膠囊列旁、移除 `#modeDialog` 重複 Appearance 區塊；以 10×13px 迷你 SVG 牌背取代 `🂠` Unicode 字元。
+  - P2P 與復盤斷鏈修補：非房主最後一手 `cover` 觸發房主還原蓋牌、`finalizeRound` 結算與廣播 `showdown_reveal`；同步推論強制蓋牌 `knownAbsent` 並於攤牌呼叫 `C.verifyCoverIntegrity`；補齊觀戰者 `state_sync` 同步、P2P 雙向悔棋 `undo_accept`/`undo_decline` 與 AI 回合重排、修正 `#createRoomBtn` 與 `#applyModeBtn` 防自毀房號；新增 `?room=ABCD` 一鍵入房／觀戰卡片（`#roomInviteDialog`）。
+  - 防誤觸與復盤體驗：`#resultReplayBtn` 實作 `◀ / ▶` 步進復盤與「返回結算」浮動條（`#replayBar`）；`#resetScoreBtn` 改為 3 秒雙擊二次確認；更新 `README.md` 誠實說明房主發牌＋SRA 密碼存證架構。
+  - 驗證結果：`offline.html` 已重建（`v002`），`verify.mjs` **17/17 PASS**、`state-test.mjs` **1000 games 0 errors**、`stability-lint.mjs` **0 error / 0 warn**、`test-e2e-edge.mjs` **PASS（含手機工具列可見＋頂欄單列＋`?room=` 邀請卡）**、`stability-smoke.mjs` **5/5 PASS**。
 - 待實機項目：iPhone Safari／Android Chrome 實機安裝與跨網路 WebRTC 對戰測試。
 
 ## 已知限制與下一步
