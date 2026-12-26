@@ -116,6 +116,7 @@
   let replayActive = false;
   let replayFullState = null;
   let replayIndex = 0;
+  let resultDismissed = false;
   let lastEvalCache = null;
   let controllerEpoch = 0;
   let localReqSeq = 0;
@@ -237,13 +238,27 @@
     sel.value = String(prefs.level);
   }
 
-  function seatLabel(seat) {
-    if (mode === 'solo' && seat === 0) return T('seatYou');
-    const names = [T('seatYou'), T('seatWest'), T('seatNorth'), T('seatEast')];
-    if (state && state.playerCount === 3) {
-      return [T('seatYou'), T('seatWest'), T('seatEast')][seat] || ('P' + (seat + 1));
-    }
+  function compassLabel(seat, countOverride) {
+    const n = countOverride || (state ? state.playerCount : prefs.rules.playerCount);
+    const names = n === 3
+      ? [T('seatSouth'), T('seatWest'), T('seatEast')]
+      : [T('seatSouth'), T('seatWest'), T('seatNorth'), T('seatEast')];
     return names[seat] || ('P' + (seat + 1));
+  }
+
+  function seatLabel(seat, countOverride) {
+    const compass = compassLabel(seat, countOverride);
+    if (mode === 'spectate') return compass;
+    if (mode === 'p2p') {
+      return seat === mySeat ? fmt('seatYouFmt', { seat: compass }) : compass;
+    }
+    if (mode === 'local') {
+      const n = countOverride || (state ? state.playerCount : prefs.rules.playerCount);
+      const humans = seatTypes.slice(0, n).filter(t => t === 'human').length;
+      if (humans === 1 && seatTypes[seat] === 'human') return fmt('seatYouFmt', { seat: compass });
+      return compass;
+    }
+    return seat === 0 ? T('seatYou') : compass;
   }
 
   function seatRoleLabel(seat) {
@@ -312,6 +327,7 @@
     cryptoVerified = Boolean(o.cryptoVerified);
     replayActive = false;
     replayFullState = null;
+    resultDismissed = false;
     lastEvalCache = null;
     curtainPending = false;
     lastRevealedSeat = -1;
@@ -381,6 +397,7 @@
 
     // Update persistent cumulative stats on round finish
     if (state.phase === 'round_end') {
+      resultDismissed = false;
       if (mode !== 'puzzle') {
         const bucket = getStatsBucket();
         bucket.rounds += 1;
@@ -472,6 +489,7 @@
     state.controllerEpoch = controllerEpoch;
     selectedCard = null;
     hintedCard = null;
+    resultDismissed = false;
     lastEvalCache = null;
     renderAll();
     if (state.phase === 'playing' && seatTypes[state.turn] === 'ai') scheduleAI();
@@ -488,6 +506,7 @@
     state.controllerEpoch = controllerEpoch;
     selectedCard = null;
     hintedCard = null;
+    resultDismissed = false;
     lastEvalCache = null;
     renderAll();
   }
@@ -689,6 +708,7 @@
     const handEl = $('playerHand');
     handEl.replaceChildren();
     const sorted = prefs.sortMode === 'rank' ? C.sortCardsByRank(vs.hand) : C.sortCardsBySuit(vs.hand);
+    handEl.classList.toggle('hand-dense', sorted.length > 13);
     const playableSet = new Set(vs.legal.playable);
     const coverOnly = isMyTurn && vs.legal.forcedCover;
 
@@ -906,6 +926,7 @@
     const body = $('evalBody');
     const mobBar = $('mobileEvalBar');
     $('evalToggleBtn').setAttribute('aria-pressed', evalOn ? 'true' : 'false');
+    tag.setAttribute('aria-pressed', evalOn ? 'true' : 'false');
     tag.textContent = evalOn ? T('evalOn') : T('evalOff');
     tag.classList.toggle('on', evalOn);
     body.replaceChildren();
@@ -969,7 +990,7 @@
 
   function renderRoundResult(vs) {
     const overlay = $('roundResult');
-    if (vs.phase !== 'round_end' || replayActive || !Array.isArray(vs.lastRoundScore)) {
+    if (vs.phase !== 'round_end' || replayActive || resultDismissed || !Array.isArray(vs.lastRoundScore)) {
       overlay.hidden = true;
       return;
     }
@@ -1061,6 +1082,7 @@
     state = replayFullState;
     replayFullState = null;
     replayActive = false;
+    resultDismissed = false;
     $('replayBar').hidden = true;
     renderAll();
   }
@@ -1109,7 +1131,7 @@
       const row = document.createElement('div');
       row.className = 'seat-cfg-row';
       const lbl = document.createElement('span');
-      lbl.textContent = `P${s + 1}`;
+      lbl.textContent = seatLabel(s, n);
       lbl.style.fontWeight = '700';
       const typeSel = document.createElement('select');
       typeSel.className = 'ctrl-select';
@@ -1427,6 +1449,7 @@
         state.covered = msg.covered.map(c => c.slice());
         state.phase = 'round_end';
         state.turn = -1;
+        resultDismissed = false;
         if (!Array.isArray(state.lastRoundScore)) {
           let bestPen = Infinity;
           const scores = [];
@@ -1531,6 +1554,7 @@
     selectedCard = null;
     hintedCard = null;
     replayActive = false;
+    resultDismissed = false;
     lastEvalCache = null;
     updateModeBadge();
     renderAll();
@@ -1623,10 +1647,33 @@
       renderAll();
     });
 
+    function toggleEval(opts) {
+      evalOn = !evalOn;
+      if (evalOn && opts && opts.focusPanel) {
+        const pane = $('paneSide');
+        if (pane) pane.dataset.sideTab = 'eval';
+        for (const b of document.querySelectorAll('.side-tab-btn')) {
+          const on = b.dataset.sideTarget === 'eval';
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        }
+        if (window.matchMedia && window.matchMedia('(max-width: 959px)').matches) {
+          const ws = document.querySelector('.workspace');
+          if (ws) ws.dataset.tab = 'eval';
+          for (const b of document.querySelectorAll('.mobile-tabs .tab-btn')) {
+            b.classList.toggle('active', b.dataset.tabTarget === 'eval');
+          }
+        }
+      }
+      renderAll();
+    }
+
     $('undoBtn').addEventListener('click', requestUndo);
     $('redoBtn').addEventListener('click', performRedo);
-    $('evalToggleBtn').addEventListener('click', () => { evalOn = !evalOn; renderAll(); });
+    $('evalToggleBtn').addEventListener('click', () => toggleEval({ focusPanel: true }));
+    $('evalStatusTag').addEventListener('click', () => toggleEval({ focusPanel: false }));
     $('newRoundBtn').addEventListener('click', () => { activePuzzle = null; if (mode === 'puzzle') mode = 'solo'; startNewRound(); });
+    $('resultCloseBtn').addEventListener('click', () => { resultDismissed = true; $('roundResult').hidden = true; });
     $('resultNextBtn').addEventListener('click', () => { activePuzzle = null; if (mode === 'puzzle') mode = 'solo'; startNewRound(); });
     $('resultReplayBtn').addEventListener('click', enterReplay);
     $('replayPrevBtn').addEventListener('click', () => applyReplayStep(replayIndex - 1));
@@ -1808,6 +1855,7 @@
         activePuzzle = null;
         cryptoVerified = false;
         replayActive = false;
+        resultDismissed = false;
         lastEvalCache = null;
         mode = 'solo';
         seatTypes = ['human', 'ai', 'ai', 'ai'];

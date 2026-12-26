@@ -70,6 +70,11 @@ git ls-remote origin refs/heads/main
   - P2P 與復盤斷鏈修補：非房主最後一手 `cover` 觸發房主還原蓋牌、`finalizeRound` 結算與廣播 `showdown_reveal`；同步推論強制蓋牌 `knownAbsent` 並於攤牌呼叫 `C.verifyCoverIntegrity`；補齊觀戰者 `state_sync` 同步、P2P 雙向悔棋 `undo_accept`/`undo_decline` 與 AI 回合重排、修正 `#createRoomBtn` 與 `#applyModeBtn` 防自毀房號；新增 `?room=ABCD` 一鍵入房／觀戰卡片（`#roomInviteDialog`）。
   - 防誤觸與復盤體驗：`#resultReplayBtn` 實作 `◀ / ▶` 步進復盤與「返回結算」浮動條（`#replayBar`）；`#resetScoreBtn` 改為 3 秒雙擊二次確認；更新 `README.md` 誠實說明房主發牌＋SRA 密碼存證架構。
   - 驗證結果：`offline.html` 已重建（`v002`），`verify.mjs` **17/17 PASS**、`state-test.mjs` **1000 games 0 errors**、`stability-lint.mjs` **0 error / 0 warn**、`test-e2e-edge.mjs` **PASS（含手機工具列可見＋頂欄單列＋`?room=` 邀請卡）**、`stability-smoke.mjs` **5/5 PASS**。
+- **2026-12-27 `POKER-GAME-SPEC.md` UI/Layout 規範對齊（桌機全滿屏大牌桌＋方位標籤＋偽按鈕消除＋結算關閉鍵）**：
+  - 桌機 `>= 960px` 全滿屏大牌桌：`style.css` 採 CSS Grid + `.workspace { display: contents }`（將 `@media (min-width: 960px)` 置於元件基礎樣式之後避免層疊覆蓋），把 `.topbar` 與 `.side-toolbar` 收進右側欄（`308px–344px`）最上方，左側牌桌頂到底 100% 滿屏（實測 `1280×800`：`tableTop=10`、`tableH=782`、`sideW=344`、`0px` 溢出），依寬高放大牌道格與手牌（3 人 17–18 張 `.hand-dense` 防溢出）；手機 `390×844` 維持單列頂列＋工具列＋4 分頁、`0px` 溢出。
+  - 18 語系方位一致標示：`locales.js` 補齊 `seatSouth`／`seatWest`／`seatNorth`／`seatEast`／`seatYou`（例：`南家（你）`、`South (You)`）／`seatYouFmt`；`app.js` 統一 `seatLabel()` 同步於牌桌、計分板、記牌表、對局紀錄、結算明細、模式座位設定（含 P2P `mySeat` 與單人／同機／觀戰區分），並放寬 `.seat-name` 防截字。
+  - 指標隔離與防偽按鈕：非可出牌道格／內層元素與 `.pcard-svg` 設 `pointer-events: none`；評估面板 `#evalStatusTag` 由 `<span>` 改實作為可點擊 `<button aria-pressed>`（與 `#evalToggleBtn` 共用 `toggleEval()`，開啟時自動切至評估分頁）；結算覆蓋彈窗 `#roundResult` 新增低調 `#resultCloseBtn`（`×`）並以 `resultDismissed` 防止重繪自動復現。
+  - 驗證結果：`node tools/offline.mjs` 已重建、`verify.mjs` **17/17 PASS**、`stability-lint.mjs` **0 error(s), 0 warn(s)**、`test-e2e-edge.mjs` **PASS**（`desktop(1280x800)=0px tableTop=10 tableH=782 sideW=344`、`mobile(390x844)=0px`、`seat=南家（你）`、`evalPillToggle=OK`、`resultClose=OK`、`handHitOk=true`、`errors=0`）。
 - 待實機項目：iPhone Safari／Android Chrome 實機安裝與跨網路 WebRTC 對戰測試。
 
 ## 已知限制與下一步

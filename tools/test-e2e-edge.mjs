@@ -5,8 +5,11 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { isAllowedPreviewFile } from './preview.mjs';
+
+const require = createRequire(import.meta.url);
 
 const EDGE_PATHS = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -120,27 +123,53 @@ try {
   await desk.client.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await wait(800);
 
-  const dInfo = await desk.client.eval(`({
-    lang: document.documentElement.lang,
-    version: document.getElementById('version')?.textContent,
-    overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-    hasSide: getComputedStyle(document.querySelector('.pane-side')).display !== 'none',
-    mobileTabsHidden: getComputedStyle(document.querySelector('.mobile-tabs')).display === 'none',
-    laneSlots: document.querySelectorAll('#sevensBoard .lane-slot').length,
-    handSvgCount: document.querySelectorAll('#playerHand svg.pcard-svg').length,
-    undoText: document.getElementById('undoBtn')?.textContent,
-    fwdText: document.getElementById('redoBtn')?.textContent,
-    moreAppsHref: document.getElementById('moreAppsLink')?.getAttribute('href'),
-    trackerCells: document.querySelectorAll('#deckMatrix .dm-cell').length
-  })`);
+  const dInfo = await desk.client.eval(`(() => {
+    const tbl = document.querySelector('.pane-table').getBoundingClientRect();
+    const top = document.querySelector('.topbar').getBoundingClientRect();
+    const side = document.querySelector('.pane-side').getBoundingClientRect();
+    const handCards = document.querySelectorAll('#playerHand .card-btn');
+    const midCard = handCards[Math.floor(handCards.length / 2)];
+    const cr = midCard ? midCard.getBoundingClientRect() : null;
+    const hitEl = cr ? document.elementFromPoint(cr.left + cr.width * 0.5, cr.top + cr.height * 0.6) : null;
+    return {
+      lang: document.documentElement.lang,
+      version: document.getElementById('version')?.textContent,
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      tableTop: Math.round(tbl.top),
+      tableHeight: Math.round(tbl.height),
+      tableWidth: Math.round(tbl.width),
+      tableRight: Math.round(tbl.right),
+      topbarLeft: Math.round(top.left),
+      topbarBottom: Math.round(top.bottom),
+      sideWidth: Math.round(side.width),
+      hasSide: getComputedStyle(document.querySelector('.pane-side')).display !== 'none',
+      mobileTabsHidden: getComputedStyle(document.querySelector('.mobile-tabs')).display === 'none',
+      laneSlots: document.querySelectorAll('#sevensBoard .lane-slot').length,
+      handSvgCount: document.querySelectorAll('#playerHand svg.pcard-svg').length,
+      handHitOk: !!hitEl && (hitEl === midCard || midCard.contains(hitEl)),
+      seat0Name: document.getElementById('seat0Name')?.textContent,
+      scoreboardText: document.getElementById('scoreboardGrid')?.textContent || '',
+      undoText: document.getElementById('undoBtn')?.textContent,
+      fwdText: document.getElementById('redoBtn')?.textContent,
+      moreAppsHref: document.getElementById('moreAppsLink')?.getAttribute('href'),
+      trackerCells: document.querySelectorAll('#deckMatrix .dm-cell').length
+    };
+  })()`);
   assert.equal(dInfo.lang, 'zh-TW');
   assert.match(dInfo.version, /^v\d{3,} by TaiOne$/);
   assert.equal(dInfo.overflow, false, 'Desktop horizontal overflow!');
+  assert.ok(dInfo.tableTop <= 24, `Desktop left table must start at top (got ${dInfo.tableTop}px)`);
+  assert.ok(dInfo.tableHeight >= 750, `Desktop left table must span full height (got ${dInfo.tableHeight}px)`);
+  assert.ok(dInfo.topbarLeft >= dInfo.tableRight - 2, `Desktop topbar must be tucked inside right column (topbar.left=${dInfo.topbarLeft}, table.right=${dInfo.tableRight})`);
+  assert.ok(dInfo.sideWidth >= 300 && dInfo.sideWidth <= 350, `Desktop right sidebar width out of range (${dInfo.sideWidth}px)`);
   assert.equal(dInfo.hasSide, true);
   assert.equal(dInfo.mobileTabsHidden, true);
   assert.equal(dInfo.laneSlots, 52);
   assert.equal(dInfo.handSvgCount, 13);
+  assert.equal(dInfo.handHitOk, true, 'Hand card center must be hit-testable');
   assert.equal(dInfo.trackerCells, 52);
+  assert.equal(dInfo.seat0Name, '南家（你）', `Expected 南家（你） on seat0, got ${dInfo.seat0Name}`);
+  assert.match(dInfo.scoreboardText, /南家（你）/, 'Scoreboard must display 南家（你）');
   assert.match(dInfo.undoText, /悔棋/);
   assert.match(dInfo.fwdText, /前進/);
   assert.doesNotMatch(dInfo.fwdText, /重做/);
@@ -158,12 +187,42 @@ try {
   assert.equal(p3.seat3Hidden, true);
   assert.ok(p3.handCnt === 17 || p3.handCnt === 18);
 
-  // Switch to Tactical Cover preset, load p1-block-spade8, open Eval & Share QR
+  // Switch to Tactical Cover preset, load p1-block-spade8, open Eval & verify #evalStatusTag real toggle button + Share QR
   await desk.client.eval(`window.SevensApp.loadPuzzle('p1-block-spade8')`);
   await wait(200);
   await desk.client.eval(`document.getElementById('sideTabEval').click(); document.getElementById('evalToggleBtn').click()`);
   await wait(250);
-  assert.ok((await desk.client.eval(`document.getElementById('evalBody').textContent`)).length > 5);
+  const evalCheck1 = await desk.client.eval(`(() => {
+    const pill = document.getElementById('evalStatusTag');
+    return {
+      tag: pill?.tagName,
+      pressed: pill?.getAttribute('aria-pressed'),
+      text: pill?.textContent?.trim(),
+      bodyLen: document.getElementById('evalBody')?.textContent?.length || 0,
+      evalOn: window.SevensApp.getState().evalOn
+    };
+  })()`);
+  assert.equal(evalCheck1.tag, 'BUTTON', '#evalStatusTag must be a real <button>');
+  assert.equal(evalCheck1.evalOn, true);
+  assert.equal(evalCheck1.pressed, 'true');
+  assert.equal(evalCheck1.text, '開');
+  assert.ok(evalCheck1.bodyLen > 5);
+
+  // Click #evalStatusTag itself to toggle OFF, then back ON
+  await desk.client.eval(`document.getElementById('evalStatusTag').click()`);
+  await wait(120);
+  const evalCheckOff = await desk.client.eval(`({
+    evalOn: window.SevensApp.getState().evalOn,
+    pressed: document.getElementById('evalStatusTag')?.getAttribute('aria-pressed'),
+    text: document.getElementById('evalStatusTag')?.textContent?.trim()
+  })`);
+  assert.equal(evalCheckOff.evalOn, false, '#evalStatusTag click must toggle eval OFF');
+  assert.equal(evalCheckOff.pressed, 'false');
+  assert.equal(evalCheckOff.text, '關');
+
+  await desk.client.eval(`document.getElementById('evalStatusTag').click()`);
+  await wait(120);
+  assert.equal(await desk.client.eval(`window.SevensApp.getState().evalOn`), true);
 
   await desk.client.eval(`document.getElementById('shareBtn').click()`);
   await wait(250);
@@ -176,7 +235,16 @@ try {
   assert.equal(qrCheck.ok, true, 'QR <svg> must render visibly');
   await desk.client.eval(`document.getElementById('shareDialog').close()`);
 
-  // Verify #ioDialog SEVENS-RECORD v1 restore
+  // Verify #ioDialog SEVENS-RECORD v1 restore + round result × close button
+  const C = require('../sevens-core.js');
+  const AI = require('../sevens-ai.js');
+  const finState = C.createRound({ rules: C.RULE_PRESETS.classic, dealer: 3 });
+  while (finState.phase === 'playing') {
+    const vs = C.createVisibleState(finState, finState.turn);
+    C.applyAction(finState, finState.turn, AI.chooseAction(vs, 1));
+  }
+  const finRec = C.exportRecord(finState);
+
   await desk.client.eval(`document.getElementById('ioBtn').click()`);
   await wait(150);
   const recTxt = await desk.client.eval(`document.getElementById('ioTextarea').value`);
@@ -184,6 +252,30 @@ try {
   await desk.client.eval(`document.getElementById('ioImportBtn').click()`);
   await wait(180);
   assert.equal(await desk.client.eval(`window.SevensApp.getState().phase`), 'playing');
+
+  // Import completed round record and verify compass labels + × close button on #roundResult
+  await desk.client.eval(`document.getElementById('ioBtn').click(); document.getElementById('ioTextarea').value = ${JSON.stringify(finRec)}; document.getElementById('ioImportBtn').click()`);
+  await wait(450);
+  const resInfo = await desk.client.eval(`(() => {
+    const ov = document.getElementById('roundResult');
+    const closeBtn = document.getElementById('resultCloseBtn');
+    return {
+      phase: window.SevensApp.getState().phase,
+      overlayVisible: !!ov && !ov.hidden,
+      hasClose: !!closeBtn && closeBtn.tagName === 'BUTTON',
+      scoresText: document.getElementById('resultScores')?.textContent || '',
+      showdownText: document.getElementById('showdownDetails')?.textContent || ''
+    };
+  })()`);
+  assert.equal(resInfo.phase, 'round_end');
+  assert.equal(resInfo.overlayVisible, true, 'Finished round must show #roundResult overlay');
+  assert.equal(resInfo.hasClose, true, '#roundResult must have × close <button>');
+  assert.match(resInfo.scoresText, /南家（你）/, 'Result scores must label 南家（你）');
+  assert.match(resInfo.showdownText, /南家（你）/, 'Showdown details must label 南家（你）');
+
+  await desk.client.eval(`document.getElementById('resultCloseBtn').click(); document.getElementById('sortBtn').click()`);
+  await wait(150);
+  assert.equal(await desk.client.eval(`document.getElementById('roundResult').hidden`), true, '× close button must dismiss #roundResult and stay hidden after re-render');
 
   // ---- 2. Mobile 390x844 + 4 lightweight tabs preserve selection + 0px overflow ----
   const mob = await openTab(url + '?lang=zh-TW');
@@ -264,7 +356,7 @@ try {
   assert.equal(await off.client.eval(`document.querySelectorAll('#sevensBoard .lane-slot').length`), 52);
 
   assert.equal(errors.length, 0, 'Browser errors:\n' + errors.join('\n'));
-  console.log(`PASS e2e-edge: desktop(1280x800)=0px, mobile(390x844)=${mOverflow0}px, 4-tabs-keep-sel=OK, 4-lanes=52, 3P=OK, qr-svg=${qrCheck.w}x${qrCheck.h}, io=OK, p2p-sra=OK, offline-file=OK, errors=0`);
+  console.log(`PASS e2e-edge: desktop(1280x800)=0px tableTop=${dInfo.tableTop} tableH=${dInfo.tableHeight} sideW=${dInfo.sideWidth}, mobile(390x844)=${mOverflow0}px, seat=南家（你）, evalPillToggle=OK, resultClose=OK, 4-tabs-keep-sel=OK, 4-lanes=52, 3P=OK, qr-svg=${qrCheck.w}x${qrCheck.h}, io=OK, p2p-sra=OK, offline-file=OK, errors=0`);
   desk.client.close(); mob.client.close(); host.client.close(); guest.client.close(); off.client.close();
 } catch (err) {
   console.error('FAIL e2e-edge:', err);
