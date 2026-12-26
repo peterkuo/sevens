@@ -38,20 +38,30 @@
   function filterSpectatorMessage(msg) {
     if (!msg || typeof msg !== 'object') return null;
     if (root.MentalPoker && !root.MentalPoker.sanitizeForSpectator(msg)) return null;
-    if (msg.type === 'private_hand' || msg.type === 'cover_private' || msg.type === 'mp_key_handover') return null;
+    if (msg.type === 'private_hand' || msg.type === 'cover_private' || msg.type === 'mp_key_handover' ||
+        msg.type === 'mp_hand_private' || (msg.type === 'mp_card_key' && msg.scope !== 'public')) {
+      return null;
+    }
     if ((msg.type === 'game_action' || msg.type === 'game_cover') && msg.action === 'cover') {
       const safe = {};
-      for (const k of ['type', 'seat', 'action', 'coverIndex', 'count', 'turnNo', 'msgId', 'fromPeer', 'roomCode']) {
+      for (const k of ['type', 'seat', 'action', 'coverIndex', 'count', 'turnNo', 'seq', 'msgId', 'fromPeer', 'roomCode']) {
+        if (msg[k] !== undefined) safe[k] = msg[k];
+      }
+      return safe;
+    }
+    if (msg.type === 'game_cover') {
+      const safe = {};
+      for (const k of ['type', 'seat', 'action', 'coverIndex', 'count', 'turnNo', 'seq', 'msgId', 'fromPeer', 'roomCode']) {
         if (msg[k] !== undefined) safe[k] = msg[k];
       }
       return safe;
     }
     if (msg.type === 'state_sync' && msg.publicOnly !== true) {
       const safe = Object.assign({}, msg);
-      delete safe.hands;
-      delete safe.coveredCards;
-      delete safe.myHand;
-      delete safe.myCovers;
+      for (const k of ['hands', 'hand', 'covered', 'coveredCards', 'myHand', 'myCovers',
+        'initialHands', 'undoStack', 'redoStack', 'processedReqIds', 'proof', 'seed', 'deck', 'wall', 'stock', 'holeCards']) {
+        delete safe[k];
+      }
       return safe;
     }
     return msg;
@@ -176,11 +186,13 @@
       }
       this.ws = ws;
       ws.onopen = () => {
+        if (this.closed) { try { ws.close(); } catch { /* ignore */ } return; }
         this.heartbeatTimer = setInterval(() => {
           if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'HEARTBEAT' }));
         }, 15000);
       };
       ws.onmessage = ev => {
+        if (this.closed) return;
         let data;
         try { data = JSON.parse(ev.data); } catch { return; }
         this._handleSignal(data);
@@ -352,12 +364,13 @@
 
     close() {
       this.closed = true;
-      if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+      if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
       for (const entry of this.conns.values()) {
         try { entry.close(); } catch { /* ignore */ }
       }
       this.conns.clear();
       this.spectatorIds.clear();
+      this.seenMsgIds.clear();
       if (this.bc) { try { this.bc.close(); } catch { /* ignore */ } this.bc = null; }
       if (this.ws) { try { this.ws.close(); } catch { /* ignore */ } this.ws = null; }
     }

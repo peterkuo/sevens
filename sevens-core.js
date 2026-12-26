@@ -214,7 +214,7 @@
   }
 
   function getLegalActions(state, seat) {
-    if (state.phase !== 'playing' || seat < 0 || seat >= state.playerCount || seat !== state.turn) {
+    if (state.phase !== 'playing' || !Number.isInteger(seat) || seat < 0 || seat >= state.playerCount || seat !== state.turn) {
       return { playable: [], coverable: [], forcedCover: false, forcedSeven: false };
     }
     return getLegalActionsForHand(state.hands[seat], state.lanes, state.rules, isFirstMoveState(state));
@@ -236,6 +236,9 @@
       phase: state.phase,
       turn: state.turn,
       turnNo: state.turnNo,
+      seq: state.seq || 0,
+      controllerEpoch: state.controllerEpoch || 0,
+      processedReqIds: Array.isArray(state.processedReqIds) ? state.processedReqIds.slice() : [],
       lanes: state.lanes.map(l => ({ low: l.low, high: l.high })),
       initialHands: state.initialHands.map(h => h.slice()),
       hands: state.hands.map(h => h.slice()),
@@ -313,7 +316,10 @@
 
     const starter = findStarter(hands, rules);
     const initPen = Array.isArray(o.matchPenalties)
-      ? Array.from({ length: n }, (_, i) => cleanZero(Number(o.matchPenalties[i]) || 0))
+      ? Array.from({ length: n }, (_, i) => {
+          const v = o.matchPenalties[i];
+          return (typeof v === 'number' && Number.isFinite(v)) ? cleanZero(Math.trunc(v)) : 0;
+        })
       : new Array(n).fill(0);
     const initRounds = Number.isInteger(o.roundsPlayed) ? o.roundsPlayed : 0;
 
@@ -325,6 +331,9 @@
       phase: 'playing',
       turn: starter,
       turnNo: 0,
+      seq: 0,
+      controllerEpoch: 0,
+      processedReqIds: [],
       lanes: emptyLanes(),
       initialHands: hands.map(h => h.slice()),
       hands: hands.map(h => h.slice()),
@@ -386,6 +395,20 @@
   }
 
   function applyAction(state, seat, action) {
+    // Idempotency, stale seq, and controllerEpoch checks MUST run before terminal phase guard.
+    if (action && typeof action === 'object') {
+      if (typeof action.reqId === 'string' && action.reqId.length > 0 &&
+          Array.isArray(state.processedReqIds) && state.processedReqIds.includes(action.reqId)) {
+        return state;
+      }
+      if (typeof action.seq === 'number' && Number.isFinite(action.seq) && action.seq < (state.seq || 0)) {
+        return state;
+      }
+      if (typeof action.controllerEpoch === 'number' && Number.isFinite(action.controllerEpoch) &&
+          action.controllerEpoch !== (state.controllerEpoch || 0)) {
+        return state;
+      }
+    }
     if (state.phase !== 'playing') throw new Error('Round is already finished');
     if (seat !== state.turn) throw new Error('Not seat ' + seat + ' turn');
     if (!isActionLegal(state, seat, action)) {
@@ -394,6 +417,7 @@
     const card = action.card;
     const hand = state.hands[seat];
     const idx = hand.indexOf(card);
+    if (idx < 0) throw new Error('Card not in hand: ' + card);
     hand.splice(idx, 1);
 
     const openBefore = getOpenSlots(state.lanes, startCardId(state.rules));
@@ -424,6 +448,12 @@
     }
 
     state.turnNo += 1;
+    state.seq = (state.seq || 0) + 1;
+    if (action && typeof action.reqId === 'string' && action.reqId.length > 0) {
+      if (!Array.isArray(state.processedReqIds)) state.processedReqIds = [];
+      state.processedReqIds.push(action.reqId);
+      while (state.processedReqIds.length > 128) state.processedReqIds.shift();
+    }
     const hasMore = advanceTurn(state);
     if (!hasMore) {
       finalizeRound(state);
@@ -468,7 +498,7 @@
   // Strictly filtered public + single-viewer state. NEVER leaks others' hands or others' covered cards!
   function createVisibleState(state, viewerSeat) {
     const isRoundEnd = state.phase === 'round_end';
-    const canSee = viewerSeat >= 0 && viewerSeat < state.playerCount;
+    const canSee = Number.isInteger(viewerSeat) && viewerSeat >= 0 && viewerSeat < state.playerCount;
     const hand = canSee ? state.hands[viewerSeat].slice() : [];
     const ownCovers = canSee ? state.covered[viewerSeat].slice() : [];
     const handCounts = state.hands.map(h => h.length);
@@ -491,6 +521,8 @@
       phase: state.phase,
       turn: state.turn,
       turnNo: state.turnNo,
+      seq: state.seq || 0,
+      controllerEpoch: state.controllerEpoch || 0,
       viewerSeat,
       lanes: state.lanes.map(l => ({ low: l.low, high: l.high })),
       hand,
@@ -574,7 +606,7 @@
     if (n !== rules.playerCount) throw new Error('Seat count mismatch with RULES');
     const dealer = map.DEALER !== undefined ? Number(map.DEALER) : (n - 1);
     const startPen = (map.START_PEN || '').split(/\s+/).filter(Boolean).map(Number);
-    if (startPen.length !== n || startPen.some(x => !Number.isFinite(x))) {
+    if (startPen.length !== n || startPen.some(x => !Number.isInteger(x))) {
       throw new Error('Invalid START_PEN');
     }
     const roundsPlayed = Number(map.ROUNDS || 0);
@@ -678,6 +710,9 @@
       phase: 'playing',
       turn: 0,
       turnNo: getLaneCards(lanes).length + covered.reduce((a, b) => a + b.length, 0),
+      seq: 0,
+      controllerEpoch: 0,
+      processedReqIds: [],
       lanes,
       initialHands: hands.map(h => h.slice()),
       hands,
@@ -873,6 +908,7 @@
     scoreSeat,
     verifyConservation,
     createVisibleState,
+    sanitizeStateForPlayer: createVisibleState,
     verifyCoverIntegrity,
     sortCardsBySuit,
     sortCardsByRank,

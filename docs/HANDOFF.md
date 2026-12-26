@@ -61,6 +61,10 @@ git ls-remote origin refs/heads/main
 
 ## 已測項目與結果、實機待測項目
 - 詳見 [AUDIT_REPORT.md](../AUDIT_REPORT.md)：`verify.mjs` **17/17 PASS** 與 6 道品質驗收全數 **PASS**（2,000 局差分、200 局不變量＋40/40 視野隔離＋10/10 題庫對齊 L4/L6、1,500 局同桌 Duplicate 校準 L6 P95=4.97ms、12/12 突變體全殺、SRA 4P/3P 含蓋牌防互換驗收、無頭 Edge 雙視窗 E2E 0 error）。
+- **2026-12-26 七點式穩定性審查與千局無頭壓測（`tools/state-test.mjs`）**：
+  - 最小局部 Diff 修復項目（`sevens-core.js`、`p2p-net.js`、`app.js`）：補齊 `seq`/`controllerEpoch`/`processedReqIds`（終局前冪等、舊序號與過期控制權版本防護）、`createVisibleState`（別名 `sanitizeStateForPlayer`）`Number.isInteger(viewerSeat)` 嚴格守衛與 `matchPenalties`/`START_PEN` 非有限值與小數防穿透、`filterSpectatorMessage` 內建機密黑名單與 `game_cover`/`state_sync` 完整剝除及 WS 關閉防護、`app.js` 集中式 `cleanup()`／`resetRemoteSeatsToAi()`／`scheduleAI()` epoch+turnNo 綁定／Undo+Redo 單調遞增 `seq`／`onPeerJoin` 動態空席分配防碰撞／`loadPuzzle` 與 `ioImportBtn` 清計時器與遮罩／客端遠端 `play` 佔位牌交換與 `showdown_reveal` 終局結算。
+  - 驗證結果：`node tools/state-test.mjs` **PASS: [sevens] 1000 games, 0 errors**、`node tools/offline.mjs` 已重建、`node --test tools/verify.mjs` **17/17 PASS**、`stability-lint.mjs` **0 error(s), 0 warn(s)**、`test-differential.mjs`、`test-properties.mjs`、`test-crypto-p2p.mjs`、`test-mutation.mjs` **12/12 KILLED**。
+  - `[KNOWN_BUGS_CANDIDATE]` [P2P 客端假手牌誤擋他家合法出牌] 客端為維持牌數守恆填入他家佔位假牌時，收到房主權威出牌若仍直呼 `isActionLegal` 檢驗假牌歸屬會靜默丟棄合法遠端出牌導致脫鉤 -> 客端套用遠端出牌應先於他家佔位池交換或改吃權威快照同步，且 `showdown_reveal` 必同步推進 `phase='round_end'` 與結算。
 - 待實機項目：iPhone Safari／Android Chrome 實機安裝與跨網路 WebRTC 對戰測試。
 
 ## 已知限制與下一步
