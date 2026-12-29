@@ -577,7 +577,8 @@
     const expectedTurnNo = state.turnNo;
     const expectedState = state;
 
-    aiTimer = setTimeout(() => {
+    const timer = aiTimer = setTimeout(() => {
+      if (aiTimer !== timer || replayActive || mode === 'spectate' || (mode === 'p2p' && !isHostP2P)) return;
       aiTimer = null;
       if (state !== expectedState || controllerEpoch !== expectedEpoch) return;
       if (!state || state.phase !== 'playing' || state.turn !== seat || state.turnNo !== expectedTurnNo || seatTypes[seat] !== 'ai') return;
@@ -1295,6 +1296,8 @@
 
   // ---- P2P + Mental Poker SRA Flow ----
   function teardownP2P() {
+    clearTimeout(aiTimer);
+    aiTimer = null;
     if (transport) { transport.close(); transport = null; }
     remotePeers.clear();
     localP2PProto = null;

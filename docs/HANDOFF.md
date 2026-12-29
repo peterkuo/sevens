@@ -86,3 +86,7 @@ git ls-remote origin refs/heads/main
 - 公開清單一行介紹建議草稿（供總控窗口確認）：
   - 繁中：「經典 3～4 人排七（接龍 7）卡位蓋牌策略撲克，支援 4 軌道接龍、多種變體規則、Lv.1–6 電腦、4×13 記牌表、10 題殘局與加密連線。」
   - 英文：「Classic 3–4 player Sevens (Fan Tan) blocking & cover card game with 4 centered lanes, variants, Lv.1–6 AI, tracker, 10 puzzles, and encrypted P2P.」
+
+## v005 回歸檢查
+
+切桌時撤銷單人 AI，防止舊局干預新局。R252 檢查局面與控制權，保留正常單人回合。
